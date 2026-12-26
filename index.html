@@ -1450,7 +1450,7 @@ a.everest-force-back {
                 { id: 'rs5', title: 'Chapter 5: स्प्रेडशीट (MS Excel)', enabled: true, questions: [
                     { q: "एक्सेल में प्रत्येक फॉर्मूला किस चिन्ह से शुरू होता है?", options: ["+", "-", "=", "*"], a: 2 },
                     { q: "वर्कशीट में रो (Row) और कॉलम (Column) के इंटरसेक्शन को क्या कहते हैं?", options: ["Sheet", "Cell", "Block", "Table"], a: 1 },
-                    { q: "एक्सेल फाइल का डिफॉल्ट एक्सटेंशन क्या होता है?", options: [".docx", ".pptx", ".txt", ".xlsx"], a: 2 },
+                    { q: "एक्सेल फाइल का डिफॉल्ट एक्सटेंशन क्या होता है?", options: [".docx", ".pptx", ".txt", ".xlsx"], a: 3 },
                     { q: "एक्सेल में 'Rows' को कैसे पहचाना जाता है?", options: ["A, B, C", "1, 2, 3", "I, II, III", "None"], a: 1 },
                     { q: "एक्सेल में 'Columns' को कैसे पहचाना जाता है?", options: ["1, 2, 3", "A, B, C", "Ctrl, Alt", "F1, F2"], a: 1 },
                     { q: "पूरी वर्कबुक को सेलेक्ट करने की शॉर्टकट की क्या है?", options: ["Ctrl+S", "Ctrl+A", "Ctrl+W", "Ctrl+N"], a: 1 },
@@ -1458,7 +1458,7 @@ a.everest-force-back {
                     { q: "एक्सेल में अधिकतम ज़ूम प्रतिशत कितना होता है?", options: ["100%", "200%", "400%", "500%"], a: 2 },
                     { q: "एक्सेल में नई वर्कशीट इंसर्ट करने की शॉर्टकट की:", options: ["Shift+F11", "Ctrl+W", "Alt+N", "F2"], a: 0 },
                     { q: "चयनित सेल्स को मर्ज (Merge) करने का विकल्प कहाँ होता है?", options: ["Insert Tab", "Home Tab", "View Tab", "Data Tab"], a: 1 },
-                    { q: "डेटा को व्यवस्थित (Sort) करने का विकल्प किस टैब में होता है?", options: ["Home", "Insert", "Data", "Review"], a: 3 },
+                    { q: "डेटा को व्यवस्थित (Sort) करने का विकल्प किस टैब में होता है?", options: ["Home", "Insert", "Data", "Review"], a: 2 },
                     { q: "एक्सेल में सेल एड्रेस (Cell Address) कहाँ दिखाई देता है?", options: ["Formula Bar", "Name Box", "Status Bar", "Menu Bar"], a: 1 },
                     { q: "सबसे बड़ी संख्या ढूँढने के लिए किस फंक्शन का उपयोग होता है?", options: ["LARGE", "BIG", "MAX", "HIGH"], a: 2 },
                     { q: "सबसे छोटी संख्या ढूँढने के लिए किस फंक्शन का उपयोग होता है?", options: ["SMALL", "LOW", "MIN", "LESS"], a: 2 },
@@ -2743,15 +2743,54 @@ a.everest-force-back {
                     if (DEFAULT_MOCK_TESTS[course]) {
                         DEFAULT_MOCK_TESTS[course].forEach(defaultTest => {
                             const currentTest = db.mockTests[course]?.find(t => t.id === defaultTest.id);
-                            if (defaultTest && currentTest && currentTest.questions.length < defaultTest.questions.length) {
-                                currentTest.questions = defaultTest.questions;
-                                currentTest.title = defaultTest.title;
+                            if (defaultTest && currentTest) {
+                                // Keep existing student/admin content, but synchronize answer keys
+                                // for questions whose wording and options still match the defaults.
+                                (defaultTest.questions || []).forEach(defaultQuestion => {
+                                    const savedQuestion = (currentTest.questions || []).find(q =>
+                                        q.q === defaultQuestion.q &&
+                                        JSON.stringify(q.options || []) === JSON.stringify(defaultQuestion.options || [])
+                                    );
+                                    if (savedQuestion && Number.isInteger(defaultQuestion.a)) {
+                                        savedQuestion.a = defaultQuestion.a;
+                                    }
+                                });
+                                if ((currentTest.questions || []).length < (defaultTest.questions || []).length) {
+                                    currentTest.questions = defaultTest.questions;
+                                    currentTest.title = defaultTest.title;
+                                }
                             } else if (defaultTest && !currentTest) {
                                 if (!db.mockTests[course]) db.mockTests[course] = [];
                                 db.mockTests[course].push(JSON.parse(JSON.stringify(defaultTest)));
                             }
                         });
                     }
+                });
+                // Repair verified Excel answer keys in existing saved mock tests.
+                // Answer indices are zero-based and are resolved from the displayed options.
+                const excelRepairs = [
+                    {
+                        matches: q => /excel|एक्सेल/i.test(q) && /default.*extension|डिफॉल्ट.*एक्सटेंशन/i.test(q),
+                        correct: option => /\\.xlsx/i.test(option)
+                    },
+                    {
+                        matches: q => /sort|सॉर्ट/i.test(q) && /tab|टैब/i.test(q),
+                        correct: option => /\\bdata\\b|डेटा/i.test(option)
+                    },
+                    {
+                        matches: q => /protect|सुरक्षित/i.test(q) && /worksheet|वर्कशीट/i.test(q),
+                        correct: option => /\\breview\\b|रिव्यू/i.test(option)
+                    }
+                ];
+                Object.values(db.mockTests || {}).flat().forEach(test => {
+                    (test.questions || []).forEach(question => {
+                        const questionText = String(question.q || question.qH || "");
+                        excelRepairs.forEach(repair => {
+                            if (!repair.matches(questionText) || !Array.isArray(question.options)) return;
+                            const correctIndex = question.options.findIndex(option => repair.correct(String(option)));
+                            if (correctIndex >= 0) question.a = correctIndex;
+                        });
+                    });
                 });
                 actions.saveDb();
             },
